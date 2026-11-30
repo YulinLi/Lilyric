@@ -20,7 +20,7 @@ const {
 const { scoreCandidate } = require('../src/main/lyrics');
 const { formatAppLabel, selectActiveSession, PlaybackClock } = require('../src/main/smtc');
 const { BrowserBridgeServer, normalizeYouTubeCaptions } = require('../src/main/bridge-server');
-const { buildTranslationWaves, extractItemsFromResult } = require('../src/main/translator');
+const { AgyTranslator, buildTranslationWaves, extractItemsFromResult } = require('../src/main/translator');
 const { LocalStore } = require('../src/main/store');
 const { generateTrayIconPng } = require('../src/main/tray-icon');
 
@@ -432,6 +432,78 @@ test('BrowserBridgeServer enforces strict tab pinning across multiple YouTube & 
     assert.equal(closedPinNotified, true);
   } finally {
     server.stop();
+  }
+});
+
+test('AgyTranslator ignores delayed close events from disposed workers when recycling after maxTurns', async () => {
+  const { EventEmitter } = require('node:events');
+  const { PassThrough } = require('node:stream');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-race-test-'));
+
+  let spawnedCount = 0;
+  const fakeSpawn = () => {
+    const id = ++spawnedCount;
+    const proc = new EventEmitter();
+    proc.stdin = new PassThrough();
+    proc.stdout = new PassThrough();
+    proc.stderr = new PassThrough();
+    proc.killed = false;
+    proc.exitCode = null;
+    proc.kill = () => {
+      proc.killed = true;
+      // Simulate Windows delayed close (fires 80ms AFTER new worker is already running!)
+      setTimeout(() => {
+        proc.exitCode = 1;
+        proc.emit('close', 1, null);
+      }, 80);
+    };
+
+    proc.stdin.on('data', (chunk) => {
+      const msg = JSON.parse(chunk.toString('utf8').trim());
+      const match = msg.message.content.match(/Input lines:\n(\[.*\])/s);
+      const input = JSON.parse(match[1]);
+      // Delay worker #2 response past worker #1's delayed close (80ms) to prove isolation!
+      setTimeout(() => {
+        if (proc.killed) return;
+        const resultEvt = {
+          event: 'result',
+          result: {
+            status: 'SUCCESS',
+            structured_output: {
+              items: input.map((x) => ({ id: x.id, f: x.text, zh: `譯${id}:${x.text}` }))
+            }
+          }
+        };
+        proc.stdout.write(JSON.stringify(resultEvt) + '\n');
+      }, id === 2 ? 150 : 20);
+    });
+    return proc;
+  };
+
+  try {
+    const translator = new AgyTranslator({ dataDir: tmpDir, spawnFn: fakeSpawn });
+    translator.maxTurnsPerWorker = 1; // force recycle on song #2!
+
+    const m1 = await translator.translateSong({
+      title: 'Song 1',
+      artist: 'A',
+      lines: [{ id: 0, text: '夜に駆ける' }]
+    });
+    assert.equal(m1.get('夜に駆ける').zh, '譯1:夜に駆ける');
+
+    // Song 2 triggers worker #1 dispose + immediate worker #2 spawn; worker #1's delayed close
+    // fires at +80ms while worker #2 is mid-turn (resolves at +150ms) and MUST NOT fail Song 2!
+    const m2 = await translator.translateSong({
+      title: 'Song 2',
+      artist: 'B',
+      lines: [{ id: 0, text: 'ユートピア' }]
+    });
+    assert.equal(m2.get('ユートピア').zh, '譯2:ユートピア');
+    assert.equal(spawnedCount, 2);
+    translator.disposeWorker();
+  } finally {
+    await new Promise((r) => setTimeout(r, 120));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 

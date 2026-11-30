@@ -29,6 +29,9 @@
     compactCurrentZh: document.getElementById('compactCurrentZh'),
     compactNextLine: document.getElementById('compactNextLine'),
 
+    errorBanner: document.getElementById('errorBanner'),
+    errorBannerText: document.getElementById('errorBannerText'),
+    btnBannerRetry: document.getElementById('btnBannerRetry'),
     lyricsScroller: document.getElementById('lyricsScroller'),
     lyricsEmpty: document.getElementById('lyricsEmpty'),
     emptyTitle: document.getElementById('emptyTitle'),
@@ -366,6 +369,12 @@
     el.btnOffsetReset.textContent = formatOffset(lyrics.userOffsetMs);
 
     const hasLines = Array.isArray(lyrics.lines) && lyrics.lines.length > 0;
+    const showInlineError = hasLines && lyrics.status === 'error';
+    el.errorBanner.classList.toggle('hidden', !showInlineError);
+    if (showInlineError) {
+      el.errorBannerText.textContent = `⚠ 翻譯中斷：${lyrics.errorText || 'agy 執行失敗'}`;
+    }
+
     if (!hasLines) {
       el.lyricsList.textContent = '';
       el.lyricsEmpty.classList.remove('hidden');
@@ -930,6 +939,11 @@
   });
 
   el.btnRetranslate.addEventListener('click', () => {
+    showToast('正在重新呼叫 agy 翻譯...');
+    api.retranslate();
+  });
+
+  el.btnBannerRetry.addEventListener('click', () => {
     showToast('正在重新呼叫 agy 翻譯...');
     api.retranslate();
   });

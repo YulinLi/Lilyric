@@ -89,8 +89,6 @@ function buildTranslationWaves(lines, startIndex = 0, firstWaveSize = 14, nextWa
   const uniqueOrder = [];
   const textToKey = new Map();
 
-  // Traverse starting near current line first so user sees immediate translations where they are listening,
-  // then wrap around to earlier lines if playback started mid-song.
   const safeStart = Math.max(0, Math.min(startIndex, lines.length - 1));
   const indices = [];
   for (let i = safeStart; i < lines.length; i++) indices.push(i);
@@ -100,7 +98,6 @@ function buildTranslationWaves(lines, startIndex = 0, firstWaveSize = 14, nextWa
     const line = lines[idx];
     const text = (line && line.text ? line.text : '').trim();
     if (!text) continue;
-    // Skip pure instrumental symbols like "♪", "・・・", "---"
     if (/^[\s♪♫♩♬・…\-_=~～*＊()（）\[\]]+$/.test(text)) continue;
 
     if (!textToKey.has(text)) {
@@ -142,28 +139,50 @@ function buildPrompt({ title, artist, items, waveIndex, totalWaves }) {
   ].join('\n');
 }
 
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
  * Persistent warm agy CLI worker using `--input-format stream-json --output-format stream-json --json-schema`.
+ * Every worker instance is isolated by a unique workerId so delayed close/stdout/error events from a
+ * disposed worker can NEVER corrupt or reject a newly spawned worker's active turn.
  */
 class AgyTranslator {
-  constructor({ model = 'gemini-3.8-flash-low', dataDir } = {}) {
+  constructor({ model = 'gemini-3.8-flash-low', dataDir, spawnFn } = {}) {
     this.model = model;
     this.dataDir = dataDir || path.join(__dirname, '../../data');
     this.schemaPath = path.join(this.dataDir, 'translation-schema.json');
+    this.logPath = path.join(this.dataDir, 'app.log');
     this.agyBin = resolveAgyBinary();
+    this.spawnFn = spawnFn || spawn;
 
     this.proc = null;
-    this.stdoutBuffer = '';
-    this.stderrTail = '';
+    this.workerId = 0;
     this.turnCount = 0;
     this.maxTurnsPerWorker = 6;
     this.idleTimer = null;
     this.idleTimeoutMs = 5 * 60 * 1000;
 
-    this.pendingTurn = null;
+    this.pendingTurn = null; // { workerId, resolve, reject, timer }
     this.activeJobId = 0;
 
     this._ensureSchemaFile();
+  }
+
+  _log(message) {
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      const line = `[${new Date().toISOString()}] [translator] ${message}\n`;
+      if (fs.existsSync(this.logPath) && fs.statSync(this.logPath).size > 180 * 1024) {
+        const tail = fs.readFileSync(this.logPath, 'utf8').slice(-80 * 1024);
+        fs.writeFileSync(this.logPath, tail + line, 'utf8');
+      } else {
+        fs.appendFileSync(this.logPath, line, 'utf8');
+      }
+    } catch {
+      // never fail on logging
+    }
   }
 
   _ensureSchemaFile() {
@@ -195,20 +214,33 @@ class AgyTranslator {
       this.idleTimer = null;
     }
     if (this.proc) {
-      const p = this.proc;
+      const oldProc = this.proc;
+      // Detach immediately BEFORE killing so delayed close/error events from oldProc are ignored!
       this.proc = null;
-      this.stdoutBuffer = '';
       this.turnCount = 0;
       try {
-        p.stdin.end();
+        if (oldProc.stdin && !oldProc.stdin.destroyed) {
+          oldProc.stdin.end();
+        }
       } catch {
         // ignore
       }
       try {
-        p.kill();
+        oldProc.kill();
       } catch {
         // ignore
       }
+      // Safety net: force-kill if Windows process ignores graceful close
+      const forceTimer = setTimeout(() => {
+        try {
+          if (oldProc.exitCode === null && !oldProc.killed) {
+            oldProc.kill('SIGKILL');
+          }
+        } catch {
+          // ignore
+        }
+      }, 1500);
+      if (typeof forceTimer.unref === 'function') forceTimer.unref();
     }
   }
 
@@ -219,15 +251,24 @@ class AgyTranslator {
         this.disposeWorker();
       }
     }, this.idleTimeoutMs);
+    if (typeof this.idleTimer.unref === 'function') this.idleTimer.unref();
   }
 
   _ensureWorker() {
-    if (this.proc && !this.proc.killed && this.turnCount < this.maxTurnsPerWorker) {
-      return this.proc;
+    if (
+      this.proc &&
+      !this.proc.killed &&
+      this.proc.exitCode === null &&
+      this.turnCount < this.maxTurnsPerWorker
+    ) {
+      return { proc: this.proc, workerId: this.workerId };
     }
+
     this.disposeWorker();
     this._ensureSchemaFile();
 
+    // Note: Do NOT pass --print-timeout to a persistent stream-json worker; we enforce
+    // a clean per-turn timeout in JS so the warm worker is never killed by a session-lifetime timer.
     const args = [
       '--model',
       this.model,
@@ -237,72 +278,87 @@ class AgyTranslator {
       'stream-json',
       '--json-schema',
       this.schemaPath,
-      '--disable-slash-commands',
-      '--print-timeout',
-      '90s'
+      '--disable-slash-commands'
     ];
 
-    // Spawn in an empty cache/temp cwd so agy doesn't waste tokens scanning project files
     const workDir = path.join(this.dataDir, 'agy-cwd');
     fs.mkdirSync(workDir, { recursive: true });
 
-    const proc = spawn(this.agyBin, args, {
+    const myWorkerId = ++this.workerId;
+    const proc = this.spawnFn(this.agyBin, args, {
       cwd: workDir,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
     });
 
     this.proc = proc;
-    this.stdoutBuffer = '';
-    this.stderrTail = '';
     this.turnCount = 0;
+
+    // Worker-local buffers (never shared across worker generations!)
+    let stdoutBuffer = '';
+    let stderrTail = '';
+
+    if (proc.stdin) {
+      proc.stdin.on('error', (err) => {
+        if (this.proc !== proc) return;
+        this._log(`worker#${myWorkerId} stdin error: ${err.message}`);
+      });
+    }
 
     proc.stdout.setEncoding('utf8');
     proc.stdout.on('data', (chunk) => {
-      this.stdoutBuffer += chunk;
+      if (this.proc !== proc) return;
+      stdoutBuffer += chunk;
       let idx;
-      while ((idx = this.stdoutBuffer.indexOf('\n')) !== -1) {
-        const line = this.stdoutBuffer.slice(0, idx).trim();
-        this.stdoutBuffer = this.stdoutBuffer.slice(idx + 1);
+      while ((idx = stdoutBuffer.indexOf('\n')) !== -1) {
+        const line = stdoutBuffer.slice(0, idx).trim();
+        stdoutBuffer = stdoutBuffer.slice(idx + 1);
         if (!line) continue;
-        this._handleEventLine(line);
+        this._handleEventLine(myWorkerId, proc, line);
       }
     });
 
     proc.stderr.setEncoding('utf8');
     proc.stderr.on('data', (chunk) => {
-      this.stderrTail = (this.stderrTail + chunk).slice(-1200);
+      stderrTail = (stderrTail + chunk).slice(-1200);
     });
 
     proc.on('error', (err) => {
-      if (this.pendingTurn) {
-        const { reject, timer } = this.pendingTurn;
-        clearTimeout(timer);
-        this.pendingTurn = null;
-        reject(new Error(`無法啟動 agy CLI (${this.agyBin})：${err.message}`));
-      }
-      this.proc = null;
-    });
-
-    proc.on('close', (code) => {
       if (this.proc === proc) {
         this.proc = null;
       }
-      if (this.pendingTurn) {
+      if (this.pendingTurn && this.pendingTurn.workerId === myWorkerId) {
         const { reject, timer } = this.pendingTurn;
         clearTimeout(timer);
         this.pendingTurn = null;
-        const hint = this.stderrTail.trim()
-          ? `：${this.stderrTail.trim().slice(0, 200)}`
-          : ` (exit ${code})`;
+        this._log(`worker#${myWorkerId} spawn error: ${err.message}`);
+        reject(new Error(`無法啟動 agy CLI (${this.agyBin})：${err.message}`));
+      }
+    });
+
+    proc.on('close', (code, signal) => {
+      const wasCurrent = this.proc === proc;
+      if (wasCurrent) {
+        this.proc = null;
+      }
+      // CRITICAL GUARD: only reject if this exact worker owns the currently pending turn!
+      if (this.pendingTurn && this.pendingTurn.workerId === myWorkerId) {
+        const { reject, timer } = this.pendingTurn;
+        clearTimeout(timer);
+        this.pendingTurn = null;
+        const hint = stderrTail.trim()
+          ? `：${stderrTail.trim().slice(0, 200)}`
+          : ` (exit ${code ?? signal ?? 'unknown'})`;
+        this._log(`worker#${myWorkerId} closed unexpectedly${hint}`);
         reject(new Error(`agy 程序提前結束${hint}`));
       }
     });
 
-    return proc;
+    return { proc, workerId: myWorkerId };
   }
 
-  _handleEventLine(line) {
+  _handleEventLine(workerId, proc, line) {
+    if (this.proc !== proc) return;
     let evt;
     try {
       evt = JSON.parse(line);
@@ -310,7 +366,7 @@ class AgyTranslator {
       return;
     }
 
-    if (evt.event === 'result' && this.pendingTurn) {
+    if (evt.event === 'result' && this.pendingTurn && this.pendingTurn.workerId === workerId) {
       const { resolve, reject, timer } = this.pendingTurn;
       clearTimeout(timer);
       this.pendingTurn = null;
@@ -320,6 +376,7 @@ class AgyTranslator {
       const res = evt.result || {};
       if (res.status !== 'SUCCESS') {
         const msg = res.error || `agy 回傳狀態 ${res.status || 'UNKNOWN'}`;
+        this._log(`worker#${workerId} result status=${res.status}: ${msg}`);
         this.disposeWorker();
         reject(new Error(msg));
         return;
@@ -327,6 +384,7 @@ class AgyTranslator {
 
       const items = extractItemsFromResult(res);
       if (!items) {
+        this._log(`worker#${workerId} invalid JSON response: ${(res.response || '').slice(0, 200)}`);
         this.disposeWorker();
         reject(new Error('agy 回傳格式無法解析為翻譯 JSON'));
         return;
@@ -336,25 +394,27 @@ class AgyTranslator {
     }
   }
 
-  _sendTurn(prompt, timeoutMs = 75000) {
+  _sendTurn(prompt, timeoutMs = 90000) {
     return new Promise((resolve, reject) => {
-      let proc;
+      let worker;
       try {
-        proc = this._ensureWorker();
+        worker = this._ensureWorker();
       } catch (err) {
         reject(err);
         return;
       }
 
+      const { proc, workerId } = worker;
       const timer = setTimeout(() => {
-        if (this.pendingTurn) {
+        if (this.pendingTurn && this.pendingTurn.workerId === workerId) {
           this.pendingTurn = null;
+          this._log(`worker#${workerId} turn timed out after ${timeoutMs}ms`);
           this.disposeWorker();
           reject(new Error('agy 翻譯逾時，請稍後重試'));
         }
       }, timeoutMs);
 
-      this.pendingTurn = { resolve, reject, timer };
+      this.pendingTurn = { workerId, resolve, reject, timer };
 
       const message = JSON.stringify({
         event: 'user',
@@ -365,7 +425,9 @@ class AgyTranslator {
         proc.stdin.write(message + '\n');
       } catch (err) {
         clearTimeout(timer);
-        this.pendingTurn = null;
+        if (this.pendingTurn && this.pendingTurn.workerId === workerId) {
+          this.pendingTurn = null;
+        }
         this.disposeWorker();
         reject(new Error(`寫入 agy 失敗：${err.message}`));
       }
@@ -374,8 +436,7 @@ class AgyTranslator {
 
   /**
    * Translate an entire song's lyric lines progressively in waves.
-   * Calls onPartial(translatedMapByText, { wave, totalWaves }) after each wave.
-   * Returns complete Map<originalText, { furigana, zh }>, or null if cancelled.
+   * Retries up to 2 times on transient CLI/network failures with fresh worker & short backoff.
    */
   async translateSong({ title, artist, lines, startIndex = 0, onPartial }) {
     this.cancelCurrent();
@@ -402,17 +463,31 @@ class AgyTranslator {
         totalWaves: waves.length
       });
 
-      let translatedItems;
-      try {
-        translatedItems = await this._sendTurn(prompt);
-      } catch (err) {
-        if (err && err.message === 'CANCELLED') {
-          return null;
-        }
-        // Retry once on cold worker if the warm worker died mid-session
+      let translatedItems = null;
+      let lastErr = null;
+
+      for (let attempt = 0; attempt < 3; attempt++) {
         if (myJobId !== this.activeJobId) return null;
-        this.disposeWorker();
-        translatedItems = await this._sendTurn(prompt);
+        try {
+          translatedItems = await this._sendTurn(prompt);
+          lastErr = null;
+          break;
+        } catch (err) {
+          if (err && err.message === 'CANCELLED') {
+            return null;
+          }
+          lastErr = err;
+          this._log(`song="${title}" wave=${w + 1}/${waves.length} attempt=${attempt + 1} failed: ${err.message}`);
+          if (myJobId !== this.activeJobId) return null;
+          this.disposeWorker();
+          if (attempt < 2) {
+            await delay(attempt === 0 ? 450 : 1200);
+          }
+        }
+      }
+
+      if (lastErr) {
+        throw lastErr;
       }
 
       if (myJobId !== this.activeJobId) {
