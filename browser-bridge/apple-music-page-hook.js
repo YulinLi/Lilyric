@@ -27,7 +27,12 @@
           (mk.player && mk.player.currentPlaybackDuration) ??
           (attrs.durationInMillis ? attrs.durationInMillis / 1000 : 0)
       );
-      const isPlaying = Boolean(mk.isPlaying ?? (mk.player && mk.player.isPlaying));
+      const pbState = mk.playbackState ?? (mk.player && mk.player.playbackState);
+      const isPlaying = Boolean(
+        mk.isPlaying ??
+          (mk.player && mk.player.isPlaying) ??
+          pbState === 2
+      );
 
       if (!title) return null;
       return {

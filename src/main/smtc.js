@@ -87,49 +87,99 @@ function selectActiveSession(sessions, preferredSource = 'auto', previousAppId =
 }
 
 /**
- * Stateful, pause-aware playback clock that works reliably BOTH when SMTC reports
- * live TimelineProperties (Edge/Chrome/Spotify/UIA) AND when an app omits them
- * (e.g. Apple Music Windows App when minimized, where Position stays 0).
+ * Stateful, pause-aware playback clock that works reliably across:
+ * 1. Normal SMTC apps reporting per-track Position & EndTime (Edge YT, Spotify)
+ * 2. Apple Music Web/PWA MSE continuous streams where EndTime=0 and Position accumulates
+ *    across tracks (e.g. Song #2 starts at Pos=499.877s instead of 0!)
+ * 3. Native Apple Music Windows App when minimized/omitting TimelineProperties (Position=0)
  */
 class PlaybackClock {
   constructor() {
     this.trackKey = '';
+    this.lastAppId = '';
+    this.mseBasePosMs = 0;
+    this.isMseCumulative = false;
+    this.lastRawDurMs = 0;
     this.elapsedMs = 0;
     this.lastTickMs = 0;
     this.lastStatus = 'Stopped';
   }
 
+  /**
+   * When LRCLIB/NetEase returns the real studio duration (e.g. 284s) while Apple Music MSE
+   * reports cumulative EndTime (e.g. 1004.5s), compute the exact MSE track-start baseline
+   * (1004.5 - 284 = 720.5s) — even accurate when opening the app mid-song!
+   */
+  calibrateTrackDuration(realDurationMs) {
+    if (!realDurationMs || realDurationMs < 20000) return;
+    if (isAppleMusicAppId(this.lastAppId) && this.lastRawDurMs > realDurationMs + 30000) {
+      this.isMseCumulative = true;
+      this.mseBasePosMs = Math.max(0, Math.round(this.lastRawDurMs - realDurationMs));
+    }
+  }
+
   update(active, nowMs) {
     const trackKey = `${active.appId}::${active.title}::${active.artist}`;
     const rate = typeof active.playbackRate === 'number' && active.playbackRate > 0 ? active.playbackRate : 1.0;
-
-    if (trackKey !== this.trackKey) {
-      this.trackKey = trackKey;
-      this.elapsedMs = 0;
-      this.lastTickMs = nowMs;
-      this.lastStatus = active.status;
-    }
+    const rawPosMs = Math.max(0, Math.round(Number(active.positionMs) || 0));
+    const rawDurMs = Math.max(0, Math.round(Number(active.durationMs) || 0));
 
     const hasValidSmtcTimestamp =
       active.timelineSource !== 'none' &&
       active.lastUpdatedMs > 0 &&
       nowMs - active.lastUpdatedMs >= -2000 &&
       nowMs - active.lastUpdatedMs < 3600000 &&
-      (active.positionMs > 0 || active.durationMs > 0);
+      (rawPosMs > 0 || rawDurMs > 0);
+
+    if (trackKey !== this.trackKey) {
+      const sameAppSwitch = this.lastAppId === active.appId && this.trackKey !== '';
+      this.trackKey = trackKey;
+      this.lastAppId = active.appId;
+      this.elapsedMs = 0;
+      this.lastTickMs = nowMs;
+      this.lastStatus = active.status;
+
+      // Apple Music Web/PWA uses an MSE continuous audio buffer across songs where BOTH Position
+      // and EndTime accumulate (e.g. Song #3 starts at Pos=720.2s, End=1004.5s instead of 0..284s!).
+      const isApple = isAppleMusicAppId(active.appId);
+      const looksCumulativeOnFirstTick =
+        (rawDurMs === 0 && rawPosMs > 10000) ||
+        (rawPosMs > 30000 && rawDurMs > 540000) ||
+        rawPosMs > 300000;
+
+      if (isApple && hasValidSmtcTimestamp && (sameAppSwitch || looksCumulativeOnFirstTick)) {
+        this.isMseCumulative = true;
+        this.mseBasePosMs = rawPosMs;
+      } else {
+        this.isMseCumulative = false;
+        this.mseBasePosMs = 0;
+      }
+    }
+
+    this.lastRawDurMs = rawDurMs;
 
     let timelineMode = active.timelineSource === 'uia' ? 'uia' : 'smtc';
     let anchorPosMs = 0;
     let anchorTimeMs = nowMs;
     let computedPosMs = 0;
+    let effectiveDurMs = rawDurMs;
 
     if (hasValidSmtcTimestamp) {
+      // If MSE buffer resets to a smaller value than our recorded baseline, reset baseline cleanly
+      if (this.isMseCumulative && rawPosMs < this.mseBasePosMs) {
+        this.mseBasePosMs = rawPosMs;
+      }
+      const adjustedPosMs = this.isMseCumulative ? Math.max(0, rawPosMs - this.mseBasePosMs) : rawPosMs;
+      if (this.isMseCumulative) {
+        effectiveDurMs = rawDurMs > this.mseBasePosMs ? rawDurMs - this.mseBasePosMs : 0;
+      }
+
       if (active.status === 'Playing') {
-        anchorPosMs = active.positionMs;
+        anchorPosMs = adjustedPosMs;
         anchorTimeMs = active.lastUpdatedMs;
         computedPosMs = anchorPosMs + Math.max(0, nowMs - anchorTimeMs) * rate;
       } else {
-        // Paused/Stopped: if SMTC still holds a valid non-zero position use it; otherwise hold our last known elapsedMs
-        computedPosMs = active.positionMs > 0 ? active.positionMs : this.elapsedMs;
+        computedPosMs = adjustedPosMs > 0 ? adjustedPosMs : this.elapsedMs;
         anchorPosMs = computedPosMs;
         anchorTimeMs = nowMs;
       }
@@ -147,7 +197,6 @@ class PlaybackClock {
         anchorTimeMs = nowMs;
         computedPosMs = this.elapsedMs;
       } else {
-        // Freeze smoothly at current elapsedMs when paused
         anchorPosMs = this.elapsedMs;
         anchorTimeMs = nowMs;
         computedPosMs = this.elapsedMs;
@@ -156,14 +205,15 @@ class PlaybackClock {
       this.lastStatus = active.status;
     }
 
-    if (active.durationMs > 0) {
-      computedPosMs = Math.min(computedPosMs, active.durationMs);
-      this.elapsedMs = Math.min(this.elapsedMs, active.durationMs);
+    if (effectiveDurMs > 0) {
+      computedPosMs = Math.min(computedPosMs, effectiveDurMs);
+      this.elapsedMs = Math.min(this.elapsedMs, effectiveDurMs);
     }
     computedPosMs = Math.max(0, Math.round(computedPosMs));
 
     return {
       positionMs: computedPosMs,
+      durationMs: effectiveDurMs,
       anchorPosMs: Math.max(0, Math.round(anchorPosMs)),
       anchorTimeMs,
       playbackRate: rate,
@@ -186,6 +236,10 @@ class SmtcWatcher extends EventEmitter {
 
   setPreferredSource(source) {
     this.preferredSource = source || 'auto';
+  }
+
+  calibrateTrackDuration(durationMs) {
+    this.clock.calibrateTrackDuration(durationMs);
   }
 
   start() {
@@ -295,7 +349,7 @@ class SmtcWatcher extends EventEmitter {
         album: active.album,
         status: active.status,
         positionMs: timing.positionMs,
-        durationMs: active.durationMs,
+        durationMs: timing.durationMs,
         anchorPosMs: timing.anchorPosMs,
         anchorTimeMs: timing.anchorTimeMs,
         playbackRate: timing.playbackRate,

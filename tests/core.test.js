@@ -203,6 +203,54 @@ test('LocalStore persists settings, track caches, offsets, and cache clearing', 
   }
 });
 
+test('PlaybackClock handles Apple Music MSE cumulative position across track switches', () => {
+  const clock = new PlaybackClock();
+  const appId = 'music.apple.com-A5F611C_7vh1tm7h3g5s0!App';
+
+  // Song #1 starts at Pos=10ms, End=0 (non-cumulative first song -> 10 + 25000 = 25010ms)
+  const s1 = clock.update(
+    { appId, title: 'ドップラー', artist: 'Trooper Salute', status: 'Playing', positionMs: 10, durationMs: 0, lastUpdatedMs: 100000, timelineSource: 'smtc', playbackRate: 1 },
+    125000
+  );
+  assert.equal(s1.positionMs, 25010);
+
+  // Song #2 starts at cumulative MSE Pos=499877ms (End=0) at T=200000 -> sampled 42s later at T=242000
+  const s2 = clock.update(
+    { appId, title: '絶縁', artist: 'Trooper Salute', status: 'Playing', positionMs: 499877, durationMs: 0, lastUpdatedMs: 200000, timelineSource: 'smtc', playbackRate: 1 },
+    242000
+  );
+  assert.equal(s2.positionMs, 42000);
+
+  // Pause Song #2 at +42s (Apple Music updates Pos=541877ms, Status=Paused)
+  const s2Paused = clock.update(
+    { appId, title: '絶縁', artist: 'Trooper Salute', status: 'Paused', positionMs: 541877, durationMs: 0, lastUpdatedMs: 242000, timelineSource: 'smtc', playbackRate: 1 },
+    255000
+  );
+  assert.equal(s2Paused.positionMs, 42000);
+
+  // Song #3 starts at cumulative MSE Pos=720273ms AND cumulative End=1004500ms (284.2s song!)
+  const s3 = clock.update(
+    { appId, title: 'つつぬけ', artist: 'Trooper Salute', status: 'Playing', positionMs: 720273, durationMs: 1004500, lastUpdatedMs: 300000, timelineSource: 'smtc', playbackRate: 1 },
+    305600
+  );
+  assert.equal(s3.positionMs, 5600);
+  assert.equal(s3.durationMs, 284227);
+
+  // Mid-song calibration: even if started mid-song at Pos=800s / End=1004.5s, realDuration=284s recovers exact 79.5s!
+  const midClock = new PlaybackClock();
+  midClock.update(
+    { appId, title: 'つつぬけ', artist: 'Trooper Salute', status: 'Playing', positionMs: 800000, durationMs: 1004500, lastUpdatedMs: 400000, timelineSource: 'smtc', playbackRate: 1 },
+    400000
+  );
+  midClock.calibrateTrackDuration(284000);
+  const calibrated = midClock.update(
+    { appId, title: 'つつぬけ', artist: 'Trooper Salute', status: 'Playing', positionMs: 800000, durationMs: 1004500, lastUpdatedMs: 400000, timelineSource: 'smtc', playbackRate: 1 },
+    401000
+  );
+  assert.equal(calibrated.positionMs, 80500);
+  assert.equal(calibrated.durationMs, 284000);
+});
+
 test('PlaybackClock handles pause/resume without resetting or jumping when SMTC omits timeline', () => {
   const clock = new PlaybackClock();
   const base = {

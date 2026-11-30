@@ -7,6 +7,9 @@
 (function () {
   let latestMkState = null;
   let latestMkAtMs = 0;
+  let lastSliderTrack = '';
+  let lastSliderPosMs = -1;
+  let lastSliderMovedAtMs = 0;
 
   window.addEventListener('message', (ev) => {
     if (ev.source === window && ev.data && ev.data.type === 'AGY_APPLE_MUSIC_STATE' && ev.data.state) {
@@ -121,33 +124,44 @@
       return;
     }
 
-    // Priority 2: Direct <audio>/<video> or slider DOM telemetry
+    // Priority 2: Slider DOM telemetry (always per-song 0..duration, unlike MSE <audio>.currentTime!)
     const meta = readMetadata();
     if (!meta.title) return;
 
     const mediaEl = findMediaElement();
+    const slider = readSliderFallback();
     let positionMs = 0;
     let durationMs = 0;
     let status = 'Paused';
     let playbackRate = 1.0;
     let hasTiming = false;
 
-    if (mediaEl && Number.isFinite(mediaEl.duration) && mediaEl.duration > 0) {
+    if (slider && slider.durationMs > 0) {
+      positionMs = slider.positionMs;
+      durationMs = slider.durationMs;
+      hasTiming = true;
+      const trackSig = `${meta.title}::${meta.artist}`;
+      if (trackSig !== lastSliderTrack) {
+        lastSliderTrack = trackSig;
+        lastSliderPosMs = positionMs;
+        lastSliderMovedAtMs = Date.now();
+      } else if (positionMs !== lastSliderPosMs) {
+        lastSliderPosMs = positionMs;
+        lastSliderMovedAtMs = Date.now();
+      }
+      // Detect Playing reliably from <audio>.paused, MediaSession, OR advancing slider!
+      const audioPlaying = Boolean(mediaEl && !mediaEl.paused && !mediaEl.ended);
+      const msPlaying = Boolean(navigator.mediaSession && navigator.mediaSession.playbackState === 'playing');
+      const sliderAdvancing = Date.now() - lastSliderMovedAtMs < 2200;
+      if (audioPlaying || msPlaying || sliderAdvancing) {
+        status = 'Playing';
+      }
+    } else if (mediaEl && Number.isFinite(mediaEl.duration) && mediaEl.duration > 0) {
       positionMs = Math.max(0, Math.round((mediaEl.currentTime || 0) * 1000));
       durationMs = Math.round(mediaEl.duration * 1000);
       status = !mediaEl.paused && !mediaEl.ended ? 'Playing' : 'Paused';
       playbackRate = Number.isFinite(mediaEl.playbackRate) ? mediaEl.playbackRate : 1.0;
       hasTiming = true;
-    } else {
-      const slider = readSliderFallback();
-      if (slider && slider.durationMs > 0) {
-        positionMs = slider.positionMs;
-        durationMs = slider.durationMs;
-        hasTiming = true;
-      }
-      if (navigator.mediaSession && navigator.mediaSession.playbackState === 'playing') {
-        status = 'Playing';
-      }
     }
 
     // Do not send a zero-timing bridge packet that could override valid Windows SMTC timestamps

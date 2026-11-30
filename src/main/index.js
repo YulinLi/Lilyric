@@ -388,6 +388,7 @@ async function runTranslationPipeline(seq, trackHash, trackMeta, lyricRecord) {
       artist: trackMeta.artist,
       trackName: lyricRecord.trackName || trackMeta.title,
       artistName: lyricRecord.artistName || trackMeta.artist,
+      duration: lyricRecord.duration || 0,
       lrclibId: lyricRecord.lrclibId || null,
       source: lyricRecord.source || '',
       synced: lyricRecord.synced,
@@ -517,6 +518,9 @@ async function handleTrackChanged(media, { forceRetranslate = false } = {}) {
   // Check local disk cache first
   const cached = store.getCachedTrack(trackHash);
   if (!forceRetranslate && cached && cached.translated && Array.isArray(cached.lines) && cached.lines.length > 0) {
+    if (cached.duration > 0) {
+      smtc.calibrateTrackDuration(cached.duration * 1000);
+    }
     currentLyricState = {
       trackHash,
       status: 'ready',
@@ -618,6 +622,9 @@ async function handleTrackChanged(media, { forceRetranslate = false } = {}) {
   if (seq !== trackLoadSeq) return;
 
   if (found && found.best && found.best.lines.length > 0) {
+    if (found.best.duration > 0) {
+      smtc.calibrateTrackDuration(found.best.duration * 1000);
+    }
     const record = {
       ...found.best,
       userOffsetMs: cached ? cached.userOffsetMs || 0 : 0
@@ -932,8 +939,20 @@ function resolveAndDispatchMedia() {
     // Strictly lock onto the pinned browser tab (YouTube or Apple Music Web)
     chosen = bridgeState || null;
   } else if (pinnedTarget && pinnedTarget.type === 'app') {
-    // Strictly lock onto the pinned dedicated desktop app (e.g. Apple Music Windows App)
-    chosen = smtcActive || null;
+    // Strictly lock onto the pinned dedicated desktop app (e.g. Apple Music):
+    // If Apple Music is running as an Edge/Chrome PWA and the AppleMusicWebBridge has exact timing,
+    // prefer the bridge's exact per-song duration & seek position; otherwise use SMTC!
+    if (
+      bridgeState &&
+      bridgeState.source === 'apple-music-web' &&
+      /applemusic|music\.apple\.com|apple\.music/i.test(pinnedTarget.appId || '') &&
+      bridgeState.durationMs > 0 &&
+      (!smtcActive || bridgeState.title === smtcActive.title)
+    ) {
+      chosen = bridgeState;
+    } else {
+      chosen = smtcActive || null;
+    }
   } else if (pinnedTarget && pinnedTarget.type === 'track') {
     // Track-level lock (used when pinning a YouTube/browser song via SMTC without extension):
     // If browser bridge later connects for the exact same song title, seamlessly upgrade timeline;
