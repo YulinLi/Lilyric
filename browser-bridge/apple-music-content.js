@@ -1,12 +1,20 @@
 'use strict';
 
 /**
- * Isolated content script for Apple Music Web Player (https://music.apple.com/*).
- * Reads live playback position, duration, status, and track metadata (piercing Shadow DOM)
- * and sends exact telemetry to the Windows desktop lyrics app so Apple Music Web also
- * gets millisecond-accurate sync & per-tab pinning.
+ * Isolated content script for Apple Music Web Player & Edge/Chrome PWA (https://music.apple.com/*).
+ * Prefers exact MusicKit MAIN-world playback telemetry, with DOM/MediaSession fallback.
  */
 (function () {
+  let latestMkState = null;
+  let latestMkAtMs = 0;
+
+  window.addEventListener('message', (ev) => {
+    if (ev.source === window && ev.data && ev.data.type === 'AGY_APPLE_MUSIC_STATE' && ev.data.state) {
+      latestMkState = ev.data.state;
+      latestMkAtMs = Date.now();
+    }
+  });
+
   function queryDeep(root, selector) {
     if (!root) return null;
     try {
@@ -36,7 +44,6 @@
     let artist = '';
     let album = '';
 
-    // 1. MediaSession metadata (most reliable on music.apple.com)
     try {
       const ms = navigator.mediaSession && navigator.mediaSession.metadata;
       if (ms && ms.title) {
@@ -48,14 +55,17 @@
       // ignore
     }
 
-    // 2. Fallback: Apple Music Web LCD DOM / Shadow DOM
     if (!title) {
       const lcd = queryDeep(document, 'amp-lcd');
       const scope = (lcd && lcd.shadowRoot) || document;
-      const titleNode =
-        queryDeep(scope, '.lcd-meta__primary, [data-testid="lcd-song-name"], .web-chrome-playback-lcd__song-name-scroll-inner-text-wrapper');
-      const subNode =
-        queryDeep(scope, '.lcd-meta__secondary, [data-testid="lcd-artist-name"], .web-chrome-playback-lcd__sub-copy-scroll-inner-text-wrapper');
+      const titleNode = queryDeep(
+        scope,
+        '.lcd-meta__primary, [data-testid="lcd-song-name"], .web-chrome-playback-lcd__song-name-scroll-inner-text-wrapper'
+      );
+      const subNode = queryDeep(
+        scope,
+        '.lcd-meta__secondary, [data-testid="lcd-artist-name"], .web-chrome-playback-lcd__sub-copy-scroll-inner-text-wrapper'
+      );
       if (titleNode) title = (titleNode.textContent || '').trim();
       if (subNode) {
         const parts = (subNode.textContent || '').split(/\s*[—–-]\s*/);
@@ -86,6 +96,32 @@
   }
 
   function sendState() {
+    // Priority 1: Exact MusicKit JS instance telemetry (works even when <audio> is detached)
+    if (latestMkState && Date.now() - latestMkAtMs < 2000 && latestMkState.title) {
+      const payload = {
+        source: 'apple-music-web',
+        url: window.location.href,
+        videoId: `${latestMkState.title}::${latestMkState.artist}`,
+        title: latestMkState.title,
+        artist: latestMkState.artist,
+        album: latestMkState.album,
+        status: latestMkState.status,
+        isAd: false,
+        positionMs: latestMkState.positionMs,
+        durationMs: latestMkState.durationMs,
+        playbackRate: 1.0
+      };
+      try {
+        chrome.runtime.sendMessage({ type: 'BRIDGE_STATE', payload }, () => {
+          void chrome.runtime.lastError;
+        });
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    // Priority 2: Direct <audio>/<video> or slider DOM telemetry
     const meta = readMetadata();
     if (!meta.title) return;
 
@@ -94,22 +130,28 @@
     let durationMs = 0;
     let status = 'Paused';
     let playbackRate = 1.0;
+    let hasTiming = false;
 
     if (mediaEl && Number.isFinite(mediaEl.duration) && mediaEl.duration > 0) {
       positionMs = Math.max(0, Math.round((mediaEl.currentTime || 0) * 1000));
       durationMs = Math.round(mediaEl.duration * 1000);
       status = !mediaEl.paused && !mediaEl.ended ? 'Playing' : 'Paused';
       playbackRate = Number.isFinite(mediaEl.playbackRate) ? mediaEl.playbackRate : 1.0;
+      hasTiming = true;
     } else {
       const slider = readSliderFallback();
-      if (slider) {
+      if (slider && slider.durationMs > 0) {
         positionMs = slider.positionMs;
         durationMs = slider.durationMs;
+        hasTiming = true;
       }
       if (navigator.mediaSession && navigator.mediaSession.playbackState === 'playing') {
         status = 'Playing';
       }
     }
+
+    // Do not send a zero-timing bridge packet that could override valid Windows SMTC timestamps
+    if (!hasTiming) return;
 
     const payload = {
       source: 'apple-music-web',

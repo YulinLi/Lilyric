@@ -4,13 +4,22 @@ const { EventEmitter } = require('events');
 const { spawn } = require('child_process');
 const path = require('path');
 
+function isAppleMusicAppId(appId) {
+  const lower = (appId || '').toLowerCase();
+  return (
+    lower.includes('applemusic') ||
+    lower.includes('music.apple.com') ||
+    lower.includes('apple.music')
+  );
+}
+
 /**
  * Friendly display names for common Windows AUMIDs.
  */
 function formatAppLabel(appId) {
   if (!appId) return '未知播放器';
   const lower = appId.toLowerCase();
-  if (lower.includes('applemusic')) return 'Apple Music';
+  if (isAppleMusicAppId(lower)) return 'Apple Music';
   if (lower.includes('itunes')) return 'iTunes';
   if (lower.includes('cider')) return 'Cider';
   if (lower.includes('spotify')) return 'Spotify';
@@ -29,7 +38,7 @@ function formatAppLabel(appId) {
 function isDedicatedMusicApp(appId) {
   const lower = (appId || '').toLowerCase();
   return (
-    lower.includes('applemusic') ||
+    isAppleMusicAppId(lower) ||
     lower.includes('spotify') ||
     lower.includes('itunes') ||
     lower.includes('cider') ||

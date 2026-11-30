@@ -910,7 +910,14 @@ ipcMain.handle('cache:clear', () => {
 
 function isDedicatedMusicAppId(appId) {
   const low = (appId || '').toLowerCase();
-  return low.includes('applemusic') || low.includes('spotify') || low.includes('itunes') || low.includes('cider');
+  return (
+    low.includes('applemusic') ||
+    low.includes('music.apple.com') ||
+    low.includes('apple.music') ||
+    low.includes('spotify') ||
+    low.includes('itunes') ||
+    low.includes('cider')
+  );
 }
 
 function resolveAndDispatchMedia() {

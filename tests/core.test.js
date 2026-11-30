@@ -133,6 +133,13 @@ test('selectActiveSession prioritizes playing dedicated music players and respec
   ];
 
   assert.equal(formatAppLabel('AppleInc.AppleMusicWin_xxx!App'), 'Apple Music');
+  assert.equal(formatAppLabel('music.apple.com-A5F611C_7vh1tm7h3g5s0!App'), 'Apple Music');
+  const pwaPick = selectActiveSession(
+    [{ appId: 'music.apple.com-A5F611C_7vh1tm7h3g5s0!App', title: 'ドップラー', artist: 'Trooper Salute', status: 'Playing' }],
+    'Apple Music',
+    ''
+  );
+  assert.equal(pwaPick.title, 'ドップラー');
   const autoPick = selectActiveSession(sessions, 'auto', '');
   assert.equal(autoPick.title, 'アイドル');
 
