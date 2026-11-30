@@ -9,6 +9,8 @@
   window.__agyLyricPageHookInstalled = true;
 
   let lastFetchedVideoId = '';
+  let lastMetaVideoId = '';
+  let lastMetaTitle = '';
   let fetchInFlight = false;
 
   function getVideoIdFromUrl() {
@@ -131,16 +133,21 @@
     }
 
     if (details) {
-      window.postMessage(
-        {
-          type: 'AGY_LYRIC_VIDEO_META',
-          videoId: vid,
-          title: details.title || '',
-          author: details.author || '',
-          lengthSeconds: Number(details.lengthSeconds) || 0
-        },
-        '*'
-      );
+      const nextTitle = details.title || '';
+      if (force || vid !== lastMetaVideoId || nextTitle !== lastMetaTitle) {
+        lastMetaVideoId = vid;
+        lastMetaTitle = nextTitle;
+        window.postMessage(
+          {
+            type: 'AGY_LYRIC_VIDEO_META',
+            videoId: vid,
+            title: nextTitle,
+            author: details.author || '',
+            lengthSeconds: Number(details.lengthSeconds) || 0
+          },
+          '*'
+        );
+      }
     }
 
     if (!force && (vid === lastFetchedVideoId || fetchInFlight)) {
@@ -195,9 +202,16 @@
     }
   }
 
+  window.addEventListener('yt-navigate-start', () => {
+    lastFetchedVideoId = '';
+    lastMetaVideoId = '';
+    lastMetaTitle = '';
+  });
+
   window.addEventListener('yt-navigate-finish', () => {
     lastFetchedVideoId = '';
-    setTimeout(() => syncVideoDetailsAndCaptions(true), 250);
+    setTimeout(() => syncVideoDetailsAndCaptions(true), 120);
+    setTimeout(() => syncVideoDetailsAndCaptions(true), 450);
     setTimeout(() => syncVideoDetailsAndCaptions(false), 1200);
   });
 
@@ -207,6 +221,6 @@
     }
   });
 
-  // Periodic light check for YouTube Music / delayed player init
-  setInterval(() => syncVideoDetailsAndCaptions(false), 1500);
+  // Fast light check so SPA video transitions emit verified playerResponse metadata within ~250ms
+  setInterval(() => syncVideoDetailsAndCaptions(false), 300);
 })();

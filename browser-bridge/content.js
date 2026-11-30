@@ -10,6 +10,10 @@
   let latestMeta = { videoId: '', title: '', author: '' };
   let latestCaptions = { videoId: '', captions: null, autoCaptions: null };
   let sentCaptionVideoId = '';
+  let lastObservedVid = '';
+  let lastSentVid = '';
+  let lastSentTitle = '';
+  let vidChangedAtMs = 0;
   let hookedVideo = null;
 
   function getVideoIdFromUrl() {
@@ -72,12 +76,36 @@
       return;
     }
 
+    // Track SPA videoId transitions so we never emit the previous video's stale DOM <h1> title
+    if (vid && vid !== lastObservedVid) {
+      lastObservedVid = vid;
+      vidChangedAtMs = Date.now();
+      window.postMessage({ type: 'AGY_LYRIC_REQUEST_SYNC' }, '*');
+    }
+
     const domMeta = readDomTitleAndArtist();
-    const usePageMeta = latestMeta.videoId && latestMeta.videoId === vid;
-    const title = (usePageMeta && latestMeta.title) || domMeta.title;
-    const artist = (usePageMeta && latestMeta.author) || domMeta.artist;
+    const usePageMeta = Boolean(latestMeta.videoId && latestMeta.videoId === vid && latestMeta.title);
+    const title = usePageMeta ? latestMeta.title : domMeta.title;
+    const artist = usePageMeta ? latestMeta.author : domMeta.artist;
 
     if (!title && !vid) return;
+
+    // During a YouTube SPA navigation, DOM <h1> often still shows the OLD video's title for ~300-1200ms.
+    // Wait briefly for verified movie_player metadata (or a changed DOM title) before sending the new videoId!
+    if (
+      !isYtMusic &&
+      !usePageMeta &&
+      lastSentVid &&
+      vid !== lastSentVid &&
+      title === lastSentTitle &&
+      Date.now() - vidChangedAtMs < 2500
+    ) {
+      window.postMessage({ type: 'AGY_LYRIC_REQUEST_SYNC' }, '*');
+      return;
+    }
+
+    lastSentVid = vid;
+    lastSentTitle = title;
 
     const ad = isAdPlaying();
     const durationMs =

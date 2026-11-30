@@ -424,10 +424,10 @@ async function runTranslationPipeline(seq, trackHash, trackMeta, lyricRecord) {
 
 function computeMediaTrackHash(media) {
   if (!media) return '';
-  // Use videoId cache key for YouTube / YT Music so each MV/cover keeps its own offset & CC;
-  // for Apple Music Web, share title+artist cache with Apple Music Desktop App!
+  // Include BOTH videoId and title so a transient SPA title update can never poison a videoId cache key.
+  // For Apple Music Web, share title+artist cache with Apple Music Desktop App!
   if (media.timelineMode === 'bridge' && media.source !== 'apple-music-web' && media.videoId) {
-    return store.makeTrackHash(`yt:${media.videoId}`, '');
+    return store.makeTrackHash(`yt:${media.videoId}`, media.title || '');
   }
   if (!media.title && !media.artist) return '';
   return store.makeTrackHash(media.title, media.artist);
