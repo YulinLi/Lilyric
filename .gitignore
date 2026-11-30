@@ -1,5 +1,7 @@
 node_modules/
 data/
 *.log
+*.crx
+*.pem
 .DS_Store
 Thumbs.db
