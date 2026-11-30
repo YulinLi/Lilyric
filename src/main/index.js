@@ -38,7 +38,7 @@ const translator = new AgyTranslator({
 let mainWindow = null;
 let tray = null;
 let isLocked = false;
-let pinnedTarget = null; // null | { type: 'tab', tabId, label } | { type: 'app', appId, label }
+let pinnedTarget = null; // null | { type: 'tab', tabId, label } | { type: 'app', appId, label } | { type: 'track', trackHash, title, artist, appId, label }
 let isOverlayModalOpen = false;
 let savedPreModalBounds = null;
 let boundsSaveTimer = null;
@@ -681,6 +681,20 @@ function applyPinnedTarget(target, reason = 'user') {
       bridge.setPinnedTabId(null);
     }
     smtc.setPreferredSource(target.appId);
+  } else if (target.type === 'track' && target.trackHash) {
+    pinnedTarget = {
+      type: 'track',
+      trackHash: target.trackHash,
+      title: target.title || '',
+      artist: target.artist || '',
+      appId: target.appId || '',
+      label: target.label || `單曲：${target.title || '目前曲目'}`
+    };
+    bridge.setDesktopPinnedAppLabel(pinnedTarget.label);
+    if (bridge.getPinnedTabId() !== null) {
+      bridge.setPinnedTabId(null);
+    }
+    smtc.setPreferredSource(store.getSettings().preferredSource || 'auto');
   }
 
   sendToRenderer('pin:update', { pinnedTarget, reason });
@@ -905,12 +919,53 @@ function resolveAndDispatchMedia() {
   const bridgeState = bridge.getFreshState();
 
   let chosen = smtcActive;
+  let freezeTrackSwitch = false;
+
   if (pinnedTarget && pinnedTarget.type === 'tab') {
     // Strictly lock onto the pinned browser tab (YouTube or Apple Music Web)
     chosen = bridgeState || null;
   } else if (pinnedTarget && pinnedTarget.type === 'app') {
-    // Strictly lock onto the pinned desktop app (e.g. Apple Music Windows App) — ignore ALL browser bridge tabs!
+    // Strictly lock onto the pinned dedicated desktop app (e.g. Apple Music Windows App)
     chosen = smtcActive || null;
+  } else if (pinnedTarget && pinnedTarget.type === 'track') {
+    // Track-level lock (used when pinning a YouTube/browser song via SMTC without extension):
+    // If browser bridge later connects for the exact same song title, seamlessly upgrade timeline;
+    // if user switches to ANY other song/tab, freeze playback & NEVER switch translated lyrics!
+    const matchesPinned = (cand) => {
+      if (!cand) return false;
+      const h = store.makeTrackHash(cand.title, cand.artist);
+      return h === pinnedTarget.trackHash || (pinnedTarget.title && cand.title === pinnedTarget.title);
+    };
+
+    if (bridgeState && matchesPinned(bridgeState)) {
+      chosen = bridgeState;
+    } else if (smtcActive && matchesPinned(smtcActive)) {
+      chosen = smtcActive;
+    } else {
+      // Another tab/song is playing — hold the pinned track frozen cleanly!
+      freezeTrackSwitch = true;
+      const prevActive = latestMediaPayload.active;
+      chosen = {
+        appId: pinnedTarget.appId || (prevActive && prevActive.appId) || 'PinnedTrack',
+        appLabel: (prevActive && prevActive.appLabel) || '已鎖定曲目',
+        source: (prevActive && prevActive.source) || '',
+        tabId: null,
+        title: pinnedTarget.title,
+        artist: pinnedTarget.artist,
+        album: '',
+        url: '',
+        videoId: '',
+        status: 'Paused',
+        isAd: false,
+        positionMs: prevActive ? prevActive.positionMs : 0,
+        durationMs: prevActive ? prevActive.durationMs : 0,
+        anchorPosMs: prevActive ? prevActive.positionMs : 0,
+        anchorTimeMs: Date.now(),
+        playbackRate: 1.0,
+        timelineMode: (prevActive && prevActive.timelineMode) || 'smtc',
+        sampledAtMs: Date.now()
+      };
+    }
   } else {
     const bridgeAllowed =
       pref === 'auto' ||
@@ -952,6 +1007,8 @@ function resolveAndDispatchMedia() {
         appLabel: chosen.appLabel,
         source: chosen.source || '',
         tabId: chosen.tabId ?? null,
+        trackHash: store.makeTrackHash(chosen.title, chosen.artist),
+        isDedicatedMusicApp: isDedicatedMusicAppId(chosen.appId),
         isPinned: Boolean(pinnedTarget),
         title: chosen.title,
         artist: chosen.artist,
@@ -986,8 +1043,13 @@ function resolveAndDispatchMedia() {
   latestMediaPayload = { active: activeForUi, sessions };
   sendToRenderer('media:tick', latestMediaPayload);
 
-  // Skip track switches while YouTube is playing an ad!
-  if (activeForUi && activeForUi.isAd) {
+  // Skip track switches while YouTube is playing an ad OR while track-level pin is holding lyrics frozen!
+  if (freezeTrackSwitch || (activeForUi && activeForUi.isAd)) {
+    return;
+  }
+
+  if (pinnedTarget && pinnedTarget.type === 'track') {
+    // Keep current loaded lyrics strictly pinned (never switch to another song hash)
     return;
   }
 

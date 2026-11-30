@@ -52,10 +52,16 @@ function render(st) {
     el.pinBanner.classList.remove('show');
   }
 
-  // Show quick "Lock current tab" button if current browser tab is a tracked YouTube tab and not already pinned
+  // Show quick "Lock current tab" button if current browser tab is a tracked YouTube/Apple Music tab,
+  // OR show a 1-click Reload button if user is on YouTube/Apple Music Web but the tab hasn't injected yet!
   const currentYt = st && st.currentTabId !== null
     ? tabs.find((t) => t.tabId === st.currentTabId)
     : null;
+  const isSupportedPage = Boolean(
+    st &&
+      st.currentTabUrl &&
+      /^https:\/\/(?:www\.youtube\.com|music\.youtube\.com|music\.apple\.com)\//i.test(st.currentTabUrl)
+  );
 
   if (currentYt && currentYt.tabId !== st.pinnedTabId) {
     const srcName = currentYt.source === 'apple-music-web' ? 'Apple Music 網頁版' : 'YouTube';
@@ -65,6 +71,12 @@ function render(st) {
         ? `📌 改鎖定目前這頁 ${srcName}`
         : `📌 鎖定目前這頁 ${srcName}`;
     el.btnPinCurrent.onclick = () => setPin(currentYt.tabId);
+  } else if (!currentYt && isSupportedPage && st.currentTabId !== null) {
+    el.btnPinCurrent.style.display = 'block';
+    el.btnPinCurrent.textContent = '🔄 重新整理目前分頁以啟用精準同步與鎖定';
+    el.btnPinCurrent.onclick = () => {
+      chrome.tabs.reload(st.currentTabId, {}, () => window.close());
+    };
   } else {
     el.btnPinCurrent.style.display = 'none';
   }

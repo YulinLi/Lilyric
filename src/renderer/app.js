@@ -742,10 +742,23 @@
       const label = active.source === 'apple-music-web' ? 'Apple Music 網頁分頁' : 'YouTube 分頁';
       await api.setPinnedTarget({ type: 'tab', tabId: active.tabId, label });
       showToast(`已鎖定目前${label}，切換其他頁不換翻譯`);
-    } else if (active.appId) {
+    } else if (active.isDedicatedMusicApp && active.appId) {
       const label = active.appLabel || active.appId;
       await api.setPinnedTarget({ type: 'app', appId: active.appId, label });
       showToast(`已鎖定 ${label}，其他分頁與播放器不搶歌詞`);
+    } else if (active.trackHash) {
+      // Browser playing via Windows SMTC (extension not yet connected on this tab):
+      // Pin this exact song so switching to other browser tabs will NOT overwrite the lyrics!
+      const shortTitle = (active.title || '目前曲目').slice(0, 18);
+      await api.setPinnedTarget({
+        type: 'track',
+        trackHash: active.trackHash,
+        title: active.title || '',
+        artist: active.artist || '',
+        appId: active.appId || '',
+        label: `單曲：${shortTitle}`
+      });
+      showToast('已鎖定這首歌，切換其他瀏覽器分頁不會換翻譯');
     }
   });
 

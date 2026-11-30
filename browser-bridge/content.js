@@ -151,7 +151,13 @@
     }
   });
 
-  // High-precision heartbeat while playing; gentle heartbeat while paused
+  // Immediate registration + high-precision heartbeat while playing
+  setTimeout(() => {
+    const video = findMainVideo();
+    attachVideoListeners(video);
+    sendState(false);
+  }, 300);
+
   setInterval(() => {
     const video = findMainVideo();
     attachVideoListeners(video);
