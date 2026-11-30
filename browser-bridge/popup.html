@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <title>YouTube 精準橋接器</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      width: 310px;
+      margin: 0;
+      padding: 14px;
+      background: #0f1320;
+      color: #f8fafc;
+      font-family: "Microsoft JhengHei UI", "Segoe UI", sans-serif;
+      font-size: 13px;
+    }
+    .title {
+      font-weight: 700;
+      font-size: 14px;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      margin-bottom: 10px;
+    }
+    .ok { background: rgba(52, 211, 153, 0.18); color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.35); }
+    .off { background: rgba(251, 113, 133, 0.18); color: #fda4af; border: 1px solid rgba(251, 113, 133, 0.35); }
+    .pin-banner {
+      padding: 9px 10px;
+      border-radius: 10px;
+      background: rgba(244, 63, 94, 0.16);
+      border: 1px solid rgba(244, 63, 94, 0.42);
+      margin-bottom: 10px;
+      display: none;
+    }
+    .pin-banner.show { display: block; }
+    .pin-banner-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #fecdd3;
+      margin-bottom: 4px;
+    }
+    .pin-banner-song {
+      font-size: 12px;
+      color: #ffffff;
+      word-break: break-word;
+      margin-bottom: 8px;
+    }
+    .btn {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.08);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .btn:hover { background: rgba(255, 255, 255, 0.16); }
+    .btn-primary {
+      background: linear-gradient(135deg, #fb7185, #818cf8);
+      border-color: transparent;
+    }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .btn-danger {
+      background: rgba(244, 63, 94, 0.28);
+      border-color: rgba(244, 63, 94, 0.48);
+      color: #ffe4e6;
+    }
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: #94a3b8;
+      margin: 10px 0 6px;
+    }
+    .tab-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .tab-card {
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .tab-card.pinned {
+      background: rgba(244, 63, 94, 0.15);
+      border-color: rgba(244, 63, 94, 0.45);
+    }
+    .tab-info { min-width: 0; flex: 1; }
+    .tab-name {
+      font-size: 12px;
+      font-weight: 600;
+      color: #ffffff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tab-meta {
+      font-size: 10.5px;
+      color: #94a3b8;
+      margin-top: 2px;
+    }
+    .mini-pin-btn {
+      padding: 4px 8px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.09);
+      color: #f8fafc;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .mini-pin-btn:hover { background: rgba(129, 140, 248, 0.35); }
+    .mini-pin-btn.active {
+      background: rgba(244, 63, 94, 0.85);
+      border-color: transparent;
+    }
+    .empty {
+      padding: 10px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.04);
+      font-size: 11.5px;
+      color: #94a3b8;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="title">♪ 雙語懸浮歌詞 · 瀏覽器橋接</div>
+  <div id="connPill" class="pill off">檢查連線中...</div>
+
+  <div id="appPinHint" class="empty" style="display:none; margin-bottom:10px; border:1px solid rgba(129,140,248,0.4); color:#e0e7ff;"></div>
+
+  <div id="pinBanner" class="pin-banner">
+    <div class="pin-banner-title">📌 目前已鎖定分頁（切換其他頁不會更換翻譯）</div>
+    <div id="pinBannerSong" class="pin-banner-song"></div>
+    <button id="btnUnpinTop" class="btn btn-danger">解除分頁鎖定</button>
+  </div>
+
+  <button id="btnPinCurrent" class="btn btn-primary" style="display:none;">📌 鎖定目前這頁分頁</button>
+
+  <div class="section-label">已偵測到的音樂分頁（YouTube / Apple Music 網頁版）</div>
+  <div id="tabList" class="tab-list">
+    <div class="empty">讀取中...</div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

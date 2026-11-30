@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "日文雙語懸浮歌詞 — YouTube & Apple Music 橋接器",
+  "version": "1.1.0",
+  "description": "即時傳送 YouTube、YouTube Music 與 Apple Music 網頁版的精準播放毫秒、網址與內建日文 CC 字幕給 Windows 桌面懸浮雙語歌詞程式，並支援單一分頁鎖定。",
+  "permissions": ["tabs"],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://music.youtube.com/*",
+    "https://music.apple.com/*",
+    "http://127.0.0.1:17890/*"
+  ],
+  "icons": {
+    "128": "icon.png"
+  },
+  "action": {
+    "default_title": "YouTube & Apple Music 橋接與分頁鎖定",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "128": "icon.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://music.youtube.com/*"
+      ],
+      "js": ["page-hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://music.youtube.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://music.apple.com/*"
+      ],
+      "js": ["apple-music-content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

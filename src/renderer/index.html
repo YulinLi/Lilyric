@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>日文雙語懸浮歌詞</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="mode-compact">
+  <div id="app" class="app-shell">
+    <!-- Floating Unlock Pill (only shown when click-through lock is active) -->
+    <button id="unlockPill" class="unlock-pill" title="解除滑鼠穿透鎖定 (Alt+Shift+L)">
+      🔓 解鎖
+    </button>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast" aria-live="polite"></div>
+
+    <!-- Header / Control Strip -->
+    <header id="headerBar" class="header-bar">
+      <div class="track-info">
+        <div id="eqBars" class="eq-bars paused" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </div>
+        <div class="track-text">
+          <div class="track-title-row">
+            <span id="trackTitle" class="track-title">等待播放音樂...</span>
+            <span id="sourceBadge" class="badge badge-source hidden"></span>
+            <span id="statusBadge" class="badge badge-status hidden"></span>
+          </div>
+          <div id="trackArtist" class="track-artist">支援 Apple Music、YouTube、Spotify 等 Windows 媒體播放器</div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="btnPinTab" class="icon-btn hidden" title="鎖定目前這頁 YouTube（切換其他分頁不換翻譯）">📌</button>
+        <button id="btnFurigana" class="icon-btn active" title="切換漢字假名注音（振り仮名）(Alt+Shift+F)">振</button>
+        <button id="btnTranslation" class="icon-btn active" title="切換繁體中文翻譯">譯</button>
+        <button id="btnSearch" class="icon-btn" title="搜尋或手動貼上歌詞">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+        <button id="btnToggleMode" class="icon-btn" title="切換極簡雙行 / 完整滾動面板 (Alt+Shift+M)">
+          <svg id="iconModeExpand" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          <svg id="iconModeCollapse" class="hidden" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
+        <button id="btnLock" class="icon-btn" title="鎖定滑鼠穿透 (Alt+Shift+L)">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+        </button>
+        <button id="btnSettings" class="icon-btn" title="設定">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <button id="btnHide" class="icon-btn" title="隱藏至系統匣 (Alt+Shift+H)">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- COMPACT MODE STAGE -->
+    <main id="compactStage" class="compact-stage">
+      <div id="compactCurrentJp" class="compact-jp">播放日文歌曲即可自動同步雙語歌詞</div>
+      <div id="compactCurrentZh" class="compact-zh">使用本機 Antigravity (agy) 即時翻譯與標注振り仮名</div>
+      <div id="compactNextLine" class="compact-next hidden"></div>
+    </main>
+
+    <!-- FULL PANEL MODE STAGE -->
+    <main id="fullStage" class="full-stage">
+      <div id="lyricsScroller" class="lyrics-scroller">
+        <div id="lyricsEmpty" class="empty-state">
+          <div class="empty-icon">♪</div>
+          <div id="emptyTitle" class="empty-title">等待播放音樂</div>
+          <div id="emptyDesc" class="empty-desc">
+            開啟 Apple Music、YouTube 或 Spotify 播放日文歌，這裡會自動抓取同步歌詞並呼叫本機 <code>agy</code> 加上假名注音與繁體中文翻譯。
+          </div>
+          <div id="emptyActions" class="empty-actions hidden">
+            <button id="btnEmptySearch" class="pill-btn primary">🔍 手動搜尋或貼上歌詞</button>
+            <button id="btnEmptyRetry" class="pill-btn">↻ 重新嘗試</button>
+          </div>
+        </div>
+        <div id="lyricsList" class="lyrics-list"></div>
+      </div>
+      <button id="btnBackToActive" class="back-to-active hidden">↓ 回到目前播放位置</button>
+    </main>
+
+    <!-- FULL PANEL FOOTER (Timeline + Offset + Retranslate) -->
+    <footer id="fullFooter" class="full-footer">
+      <div class="progress-row">
+        <span id="timeCurrent" class="time-label">0:00</span>
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
+        <span id="timeDuration" class="time-label">0:00</span>
+      </div>
+      <div class="footer-controls">
+        <div class="offset-group" title="調整歌詞時間偏移（自動為每首歌記憶）">
+          <span class="footer-tag">同步</span>
+          <button class="mini-btn" data-offset-delta="-2000">-2s</button>
+          <button class="mini-btn" data-offset-delta="-500">-0.5s</button>
+          <button id="btnOffsetReset" class="mini-btn offset-value" title="點擊歸零">0.0s</button>
+          <button class="mini-btn" data-offset-delta="500">+0.5s</button>
+          <button class="mini-btn" data-offset-delta="2000">+2s</button>
+        </div>
+        <button id="btnRetranslate" class="mini-btn accent" title="忽略快取，重新用 agy 翻譯此曲">↻ 重譯</button>
+      </div>
+    </footer>
+
+    <!-- SEARCH / CUSTOM LYRICS MODAL -->
+    <div id="searchModal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-tabs">
+            <button id="tabSearch" class="tab-btn active">搜尋同步歌詞</button>
+            <button id="tabPaste" class="tab-btn">手動貼上歌詞</button>
+          </div>
+          <button id="btnCloseSearch" class="icon-btn" title="關閉">✕</button>
+        </div>
+
+        <div id="paneSearch" class="modal-body">
+          <div class="search-input-row">
+            <input id="searchInput" type="text" class="text-input" placeholder="輸入歌名或歌手（同時搜尋 LRCLIB ＋ 網易雲）" />
+            <button id="btnRunSearch" class="pill-btn primary">搜尋</button>
+          </div>
+          <button id="btnUseYtCaptions" class="pill-btn primary hidden">📺 改用這支 YouTube 影片內建日文字幕（時間軸 100% 同步）</button>
+          <div id="searchResults" class="search-results">
+            <div class="muted-hint">輸入歌名關鍵字並按 Enter 搜尋同步歌詞（翻唱曲建議只輸歌名）。</div>
+          </div>
+        </div>
+
+        <div id="panePaste" class="modal-body hidden">
+          <p class="muted-hint">支援標準 LRC 時間軸歌詞（如 <code>[00:12.34] 歌詞</code>）或一般純文字日文歌詞，貼上後會立刻交由本機 <code>agy</code> 翻譯並標注假名。</p>
+          <textarea id="pasteTextarea" class="paste-textarea" placeholder="在此貼上日文歌詞..."></textarea>
+          <div class="modal-footer-row">
+            <button id="btnApplyPaste" class="pill-btn primary">使用這份歌詞並翻譯</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SETTINGS MODAL -->
+    <div id="settingsModal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <span class="modal-title">設定與快捷鍵</span>
+          <button id="btnCloseSettings" class="icon-btn" title="關閉">✕</button>
+        </div>
+
+        <div class="modal-body settings-body">
+          <div class="setting-row">
+            <label for="selectSource">監聽媒體來源</label>
+            <select id="selectSource" class="select-input">
+              <option value="auto">自動偵測（優先正在播放 / 音樂軟體）</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <label for="selectModel">Antigravity (<code>agy</code>) 翻譯模型</label>
+            <select id="selectModel" class="select-input">
+              <option value="gemini-3.8-flash-low">Gemini 3.8 Flash (Low) — 最快推薦</option>
+              <option value="gemini-3.8-flash-medium">Gemini 3.8 Flash (Medium)</option>
+              <option value="gemini-4-argon-low">Gemini 4 Argon (Low)</option>
+              <option value="gemini-4-carbon-low">Gemini 4 Carbon (Low)</option>
+              <option value="gemini-4-neon-low">Gemini 4 Neon (Low) — 高品質</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div class="label-with-val">
+              <label for="rangeOpacity">背景透明度（0% 為純透明懸浮字幕）</label>
+              <span id="opacityVal" class="val-pill">78%</span>
+            </div>
+            <input id="rangeOpacity" type="range" min="0" max="95" step="1" value="78" />
+          </div>
+
+          <div class="setting-row">
+            <div class="label-with-val">
+              <label for="rangeFontScale">歌詞字體大小</label>
+              <span id="fontScaleVal" class="val-pill">100%</span>
+            </div>
+            <input id="rangeFontScale" type="range" min="75" max="155" step="5" value="100" />
+          </div>
+
+          <div class="setting-toggles">
+            <label class="toggle-item">
+              <input id="chkFurigana" type="checkbox" checked />
+              <span>顯示漢字假名注音（振り仮名）</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chkTranslation" type="checkbox" checked />
+              <span>顯示繁體中文翻譯</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chkAlwaysOnTop" type="checkbox" checked />
+              <span>視窗永遠置頂</span>
+            </label>
+          </div>
+
+          <div class="setting-row inline-between">
+            <div>
+              <div class="setting-sub-title">本地翻譯快取</div>
+              <div id="cacheStatsText" class="muted-hint">已快取 0 首歌曲（重聽免重譯）</div>
+            </div>
+            <button id="btnClearCache" class="pill-btn danger">清除快取</button>
+          </div>
+
+          <div class="shortcuts-box">
+            <div class="setting-sub-title">全域快捷鍵</div>
+            <div class="shortcut-grid">
+              <span><kbd>Alt+Shift+M</kbd> 切換極簡／完整</span>
+              <span><kbd>Alt+Shift+L</kbd> 鎖定／解鎖穿透</span>
+              <span><kbd>Alt+Shift+H</kbd> 顯示／隱藏視窗</span>
+              <span><kbd>Alt+Shift+F</kbd> 切換假名注音</span>
+            </div>
+          </div>
+
+          <div class="modal-footer-row">
+            <button id="btnQuitApp" class="pill-btn danger-ghost">結束程式</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="../shared/furigana.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

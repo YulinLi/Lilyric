@@ -1,0 +1,14 @@
+{
+  "name": "agy-bilingual-lyrics",
+  "version": "1.0.0",
+  "description": "Windows floating bilingual Japanese-Traditional Chinese lyrics overlay powered by local Antigravity (agy) CLI and Windows SMTC",
+  "main": "src/main/index.js",
+  "scripts": {
+    "start": "node scripts/launch.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}
